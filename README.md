@@ -1,16 +1,24 @@
 # Mixer de Audio — Arduino Nano
 
-Mixer físico de quatro canais para Windows, com quatro potenciômetros B10K e OLED SSD1306 branca de 0,96″. Aplicativo **0.4.1**, firmware **MX Nano v2.0**, placa **Nano clássico ATmega328P, 5 V / 16 MHz**. A comunicação é USB serial a 115200 baud.
+Mixer físico de quatro canais para Windows, com quatro potenciômetros B10K e OLED SSD1306 branca de 0,96″. Aplicativo **0.4.3**, firmware **MX Nano v2.0**, placa **Nano clássico ATmega328P, 5 V / 16 MHz**. A comunicação é USB serial a 115200 baud.
 
 ## Arquivos para usar
 
-- Aplicativo portátil: `mixer-app/dist/Mixer de Audio 0.4.1.exe`.
+- Aplicativo portátil: `mixer-app/dist/Mixer de Audio 0.4.3.exe`.
 - Firmware: `firmware/MixerNano-ATmega328P-5V16MHz.hex`.
 - Código do Arduino: `firmware/MixerNano/MixerNano.ino`.
 - Ligações e gravação: [firmware/README.md](firmware/README.md).
 - Nome e ícone no Painel de Controle: [windows/README.md](windows/README.md).
 
-## Atualização 0.4.1
+## Atualização 0.4.3
+
+A interface recebeu um visual claro inspirado em equipamento de áudio, quatro controles giratórios com indicadores de volume, prévia central da OLED e fonte Saira incluída localmente. Os controles aceitam arraste vertical, roda do mouse e ajuste fino com Shift.
+
+Ao iniciar com o Windows, o mixer abre diretamente na bandeja. A abertura manual do executável continua exibindo a janela. Use o menu **Abrir mixer** ou o duplo clique no ícone da bandeja para acessar a interface. Abra a nova versão uma vez para atualizar a entrada automática.
+
+Removido dos quatro canais o aviso de destino sem áudio ativo, evitando notificações quando um aplicativo associado fica em silêncio. As três opções de OLED e o firmware permanecem iguais aos da versão anterior.
+
+A inicialização com o Windows agora registra corretamente caminhos com espaços, verifica a confirmação do sistema e atualiza o caminho ao abrir uma nova versão portátil com a opção marcada.
 
 O botão de cada canal não mostra mais a quantidade de aplicativos associados. **Atualizar** consulta novamente as sessões de áudio de todas as saídas do Windows e refaz o catálogo instalado quando **Todos os aplicativos** está marcado. A identificação dos processos ficou mais tolerante a restrições de acesso e ao fechamento de uma sessão durante a consulta.
 
@@ -42,3 +50,15 @@ npm test
 npm start
 npm run pack
 ```
+
+O firmware usa Arduino AVR Boards **1.8.6** e U8g2 **2.36.17**. Veja os scripts de preparação e compilação no guia de firmware. Os avisos de terceiros permanecem nos arquivos de licença de cada componente e em `licenses/`. Nenhuma licença pública foi escolhida para o código próprio.
+
+## Validação e limites
+
+O protocolo serial inclui CRC, confirmação de comandos, descarte de quadros inválidos e timeout de conexão. Os testes cobrem leitura fragmentada, corrupção, reconexão e preservação da seleção de ícones. A comunicação com o Nano real e a conexão automática no aplicativo foram verificadas, com perfil de teste sem destinos de áudio.
+
+Na validação de 18/10/2026, a OLED não respondeu ao Nano e os potenciômetros novos ainda não foram validados fisicamente. Leituras de entradas desconectadas são flutuantes. A migração não comprova o funcionamento das ligações ainda não montadas.
+
+Em 23/10/2026, o usuário confirmou que a montagem com a OLED e os quatro potenciômetros está funcionando. A atualização 0.4.3 foi verificada separadamente no Windows, sem regravar o Arduino.
+
+Este pacote de fontes contém somente a versão Nano ativa. Executáveis, ferramentas locais, configurações pessoais e históricos não estão incluídos. O aplicativo portátil é distribuído separadamente; também pode ser gerado com npm run pack.

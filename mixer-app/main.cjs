@@ -4,10 +4,12 @@ const path = require('node:path');
 const { AudioService } = require('./lib/audio.cjs');
 const { AutoConnect } = require('./lib/auto-connect.cjs');
 const { SerialMixer } = require('./lib/serial-mixer.cjs');
+const { WindowsStartup, START_IN_TRAY_ARG } = require('./lib/windows-startup.cjs');
 const { selection } = require('./ui/icon-catalog.js');
 const { matches: matchesAudioTarget } = require('./ui/audio-targets.js');
 const knownIcons = new Set(require('./ui/icons.json').map(icon=>icon.name));
 const verify = process.argv.includes('--verify');
+const startInTray = process.argv.includes(START_IN_TRAY_ARG);
 if (verify) app.setPath('userData', path.join(app.getPath('temp'), 'mixer-audio-verification'));
 let win, config, audio, tray, quitting = false, pollTimer, legacyConfig = null, legacyBackupName = '.before-icons-only.bak', saveQueue = Promise.resolve();
 let status = { connected: false, message: 'Desconectado' };
@@ -62,8 +64,7 @@ async function drain() {
       const targets = config.channels[channel].targets;
       if (targets.length) {
         try {
-          const result = await audio.request('set', { targets, volume: volume / 100 });
-          if (!result.matched) publish({ type: 'notice', message: `Canal ${channel+1}: nenhum destino de áudio ativo.` });
+          await audio.request('set', { targets, volume: volume / 100 });
         } catch (e) { publish({ type: 'notice', message: e.message }); }
       }
     }
@@ -80,7 +81,12 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   try { const raw=await fs.readFile(path.join(app.getPath('userData'), 'mixer.json'), 'utf8');const parsed=JSON.parse(raw);config=validate(parsed);if('midi' in parsed||parsed.channels.some(c=>'midi' in c)){legacyConfig=raw;legacyBackupName='.before-midi-removal.bak';}else if(parsed.iconSelectionVersion!==1)legacyConfig=raw; }
   catch { config = defaults(); }
-  win = new BrowserWindow({ width: 800, height: 600, minWidth: 800, minHeight: 600, backgroundColor: '#20211e', icon:path.join(__dirname,'assets/icon.png'), frame: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const startup = new WindowsStartup(app);
+  let startupError;
+  if (app.isPackaged && !verify && config.general.autostart) {
+    try { startup.sync(true); } catch (error) { startupError = error.message; }
+  }
+  win = new BrowserWindow({ show: !startInTray, width: 800, height: 600, minWidth: 800, minHeight: 600, backgroundColor: '#d5d8d3', icon:path.join(__dirname,'assets/icon.png'), frame: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   win.on('close',event=>{if(config.general.tray&&!quitting&&!verify){event.preventDefault();win.hide();}});
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
@@ -89,7 +95,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('state', () => ({ config, status }));
   ipcMain.handle('save', async (_, input) => {
     const next=validate(input);
-    if(next.general.autostart!==config.general.autostart){if(!app.isPackaged)throw Error('A opção de iniciar com o Windows está disponível no aplicativo instalado.');app.setLoginItemSettings({openAtLogin:next.general.autostart,path:process.env.PORTABLE_EXECUTABLE_FILE||app.getPath('exe')});}
+    if(next.general.autostart!==config.general.autostart) startup.sync(next.general.autostart);
     config=next; await persist(); syncScreen(); return config;
   });
   ipcMain.handle('devices', () => serial.devices());
@@ -130,7 +136,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('volume', (_, channel, volume) => setVolume(channel, volume));
   ipcMain.on('window', (_, action) => { if (action === 'close') win.close(); else if (action === 'minimize') win.minimize(); });
   tray=new Tray(nativeImage.createFromPath(path.join(__dirname,'assets/tray.png')));tray.setToolTip('Mixer de Áudio');
-  tray.setContextMenu(Menu.buildFromTemplate([{label:'Abrir mixer',click:()=>{win.show();win.focus();}},{label:'Sair',click:()=>{quitting=true;app.quit();}}]));tray.on('double-click',()=>{win.show();win.focus();});
+  function showMixer() { win.show(); win.focus(); }
+  tray.setContextMenu(Menu.buildFromTemplate([{label:'Abrir mixer',click:showMixer},{label:'Sair',click:()=>{quitting=true;app.quit();}}]));tray.on('double-click',showMixer);
   let polling=false;
   pollTimer=setInterval(async()=>{
     if(polling||draining)return;polling=true;
@@ -143,6 +150,7 @@ app.whenReady().then(async () => {
     }catch(e){publish({type:'audio-status',message:e.message});}finally{polling=false;}
   },2000);
   await win.loadFile(path.join(__dirname, 'ui/index.html'));
+  if (startupError) publish({ type: 'notice', message: startupError });
   if (!verify && !process.argv.includes('--no-auto-connect')) autoConnector.start();
   if (verify) {
     try {
@@ -151,10 +159,15 @@ app.whenReady().then(async () => {
       if (ui.channels !== 4 || ui.layouts !== 3) throw Error('Falha na montagem da interface.');
       const sessions = await audio.request('list');
       const devices = (await serial.devices()).filter(d => d.automatic);
-      const report = { ...ui, sessions: sessions.length, compatibleDevices: devices.length, packaged: app.isPackaged };
+      const report = { ...ui, sessions: sessions.length, compatibleDevices: devices.length, packaged: app.isPackaged, startInTray, windowVisible: win.isVisible(), trayAvailable: !!tray && !tray.isDestroyed() };
+      if (startInTray && (report.windowVisible || !report.trayAvailable)) throw Error('A inicialização na bandeja não foi confirmada.');
+      if (startInTray) {
+        showMixer(); report.trayReopenVerified = win.isVisible(); win.hide();
+        if (!report.trayReopenVerified) throw Error('Não foi possível abrir a janela pela ação da bandeja.');
+      }
       await fs.mkdir(app.getPath('userData'), { recursive: true });
       await fs.writeFile(path.join(app.getPath('userData'), 'result.json'), JSON.stringify(report, null, 2));
-      await fs.writeFile(path.join(app.getPath('userData'), 'preview.png'), (await win.webContents.capturePage()).toPNG());
+      if (!startInTray) await fs.writeFile(path.join(app.getPath('userData'), 'preview.png'), (await win.webContents.capturePage()).toPNG());
       console.log(JSON.stringify(report)); app.quit();
     } catch (error) { console.error(error); app.exit(1); }
   }

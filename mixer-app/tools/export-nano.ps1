@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Path $Destino | Out-Null
 foreach ($folder in @('mixer-app','firmware','windows','licenses','docs/images')) {
   New-Item -ItemType Directory -Path (Join-Path $Destino $folder) -Force | Out-Null
 }
-foreach ($file in @('README.md','THIRD_PARTY.md','VALIDACAO-NANO.md')) {
+foreach ($file in @('README.md')) {
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $Destino $file)
 }
 foreach ($file in @('package.json','package-lock.json','main.cjs','preload.cjs','README.md','.gitignore')) {
