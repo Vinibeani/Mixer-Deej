@@ -43,14 +43,27 @@ function drawScreen(canvas, layout) {
   });
   if (layout === 2) { const c = config.channels[lastChanged]; drawBitmap(ctx, c.bitmap, 8, 10, lastChanged); ctx.font = '23px monospace'; ctx.fillText(`${c.volume}%`, 42, 29); ctx.fillRect(8, 36, Math.round(112 * c.volume / 100), 3); ctx.font = '8px monospace'; config.channels.forEach((c, i) => ctx.fillText(`${i + 1}:${c.volume}`, 2 + i * 32, 59)); }
 }
-function refreshPreviews() { document.querySelectorAll('.layout-option').forEach((button, i) => { button.classList.toggle('selected', config.layout === i); button.setAttribute('aria-pressed', String(config.layout === i)); drawScreen(button.querySelector('canvas'), i); }); }
+function refreshPreviews() { document.querySelectorAll('.layout-option').forEach((button, i) => { button.classList.toggle('selected', config.layout === i); button.setAttribute('aria-pressed', String(config.layout === i)); drawScreen(button.querySelector('canvas'), i); }); const live = $('oledLive'); if (live) { drawScreen(live, config.layout); live.style.opacity = String(.35 + .65 * (config.brightness ?? 255) / 255); } }
+function attachKnob(area, slider) {
+  let startY = 0, startValue = 0, dragging = false, wheelTimer;
+  const set = value => { value = Math.max(0, Math.min(100, Math.round(value))); if (value === Number(slider.value)) return; slider.value = value; slider.dispatchEvent(new Event('input', { bubbles: true })); };
+  const finish = () => slider.dispatchEvent(new Event('change', { bubbles: true }));
+  area.addEventListener('pointerdown', e => { if (e.button !== 0) return; dragging = true; startY = e.clientY; startValue = Number(slider.value); area.setPointerCapture(e.pointerId); slider.focus({ preventScroll: true }); e.preventDefault(); });
+  area.addEventListener('pointermove', e => { if (dragging) set(startValue + (startY - e.clientY) * (e.shiftKey ? .2 : .6)); });
+  const end = () => { if (!dragging) return; dragging = false; finish(); };
+  area.addEventListener('pointerup', end); area.addEventListener('pointercancel', end);
+  area.addEventListener('wheel', e => { e.preventDefault(); set(Number(slider.value) + (e.deltaY < 0 ? 2 : -2)); clearTimeout(wheelTimer); wheelTimer = setTimeout(finish, 300); }, { passive: false });
+}
 function targetName(target) { const system={'@master':'Volume geral','@microphone':'Microfone','@system':'Sons do Windows'};return system[target] || sessions.find(s => s.target === target)?.name || endpoints.find(s => s.target === target)?.name || installed.find(s => s.target === target)?.name || config.channels[activeChannel]?.targetNames[target] || target.split(/[\\/]/).pop().replace(/\.exe$/i, ''); }
 function updateChannel(i) {
   const c = config.channels[i], button = assigns[i]; sliders[i].value = c.volume; sliders[i].title = `${c.volume}%`; button.replaceChildren();
+  sliders[i].parentElement.style.setProperty('--v', String(c.volume / 100)); button.parentElement.querySelector('.ch-value').textContent = `${c.volume}%`;
   button.parentElement.classList.toggle('offline', !connected);
   if (c.symbol && c.icon) { const img = document.createElement('img'); img.src = c.icon; img.alt = iconById.get(c.symbol)?.label||''; button.append(img); }
   else { const plus = document.createElement('span'); plus.className = 'plus'; plus.textContent = '+'; button.append(plus); }
-  button.title = c.targets.map(targetName).join(', ') || `Canal ${i + 1}`; button.setAttribute('aria-label', `Configurar canal ${i + 1}`);
+  const names = c.targets.map(t => c.targetNames?.[t] || targetName(t)).join(', '), caption = button.parentElement.querySelector('.ch-target');
+  caption.textContent = names || 'Sem destino'; caption.title = names; caption.classList.toggle('empty', !names);
+  button.title = names || `Canal ${i + 1}`; button.setAttribute('aria-label', `Configurar canal ${i + 1}`);
 }
 async function commit() { await api.save(config); }
 const revisions = [0, 0, 0, 0];
@@ -145,10 +158,10 @@ async function init() {
   iconById=new Map(icons.map(icon=>[icon.name,icon]));try{recentIcons=JSON.parse(localStorage.getItem('mixer.iconRecents.v1')||'[]').filter(id=>iconById.has(id));}catch{recentIcons=[];}
   const state = await api.state(); config = state.config;
   for (let i = 0; i < 4; i++) {
-    const channel = document.createElement('article'); channel.className = 'channel'; channel.innerHTML = `<div class="slider-area"><div class="track"></div><input class="channel-slider" type="range" min="0" max="100" step="1" aria-label="Volume do canal ${i + 1}"></div><button class="assign"></button>`;
+    const channel = document.createElement('article'); channel.className = 'channel'; channel.innerHTML = `<span class="ch-name">Canal ${i + 1}</span><button class="assign"></button><div class="slider-area"><div class="track"></div><input class="channel-slider" type="range" min="0" max="100" step="1" aria-label="Volume do canal ${i + 1}"></div><output class="ch-value">0%</output><span class="ch-target"></span>`;
     sliders[i] = channel.querySelector('input'); assigns[i] = channel.querySelector('button'); $('channels').append(channel); updateChannel(i);
     let debounce; sliders[i].addEventListener('input', () => { const value = Number(sliders[i].value); config.channels[i].volume = value; lastChanged = i; updateChannel(i); refreshPreviews(); clearTimeout(debounce); debounce = setTimeout(() => api.volume(i, value).catch(report), 30); });
-    sliders[i].addEventListener('change', () => { void commit().catch(report); }); assigns[i].addEventListener('click', () => openChannel(i));
+    sliders[i].addEventListener('change', () => { void commit().catch(report); }); assigns[i].addEventListener('click', () => openChannel(i)); attachKnob(channel.querySelector('.slider-area'), sliders[i]);
     channel.querySelector('.slider-area').addEventListener('mouseenter', () => { $('deviceHint').hidden = connected; }); channel.querySelector('.slider-area').addEventListener('mouseleave', () => { $('deviceHint').hidden = true; });
   }
   layoutNames.forEach((name, i) => { const b = document.createElement('button'); b.className = 'layout-option'; b.setAttribute('aria-label', `OLED: ${name}`); b.innerHTML = '<canvas width="128" height="64"></canvas><span class="layout-caption"><span></span><i></i></span>'; b.querySelector('span span').textContent = name; b.addEventListener('click', async () => { config.layout = i; refreshPreviews(); try { await commit(); } catch (e) { report(e); } }); $('layouts').append(b); });
@@ -165,7 +178,7 @@ $('iconSearch').addEventListener('input',renderIconGrid);$('iconSearch').addEven
 $('iconCategories').addEventListener('click',event=>{const button=event.target.closest('[data-category]');if(button){iconCategory=button.dataset.category;$('iconSearch').value='';renderIconGrid();}});
 $('iconGrid').addEventListener('scroll',()=>{const grid=$('iconGrid');if(grid.scrollHeight-grid.scrollTop-grid.clientHeight<160)appendIconPage();});
 $('removeIcon').addEventListener('click',()=>chooseIcon(null).catch(report));
-['autostart', 'tray', 'inverted'].forEach(id => $(id).addEventListener('change', saveGeneral)); $('brightness').addEventListener('change', () => { config.brightness = Number($('brightness').value); void commit().catch(report); });
+['autostart', 'tray', 'inverted'].forEach(id => $(id).addEventListener('change', saveGeneral)); $('brightness').addEventListener('input', () => { config.brightness = Number($('brightness').value); refreshPreviews(); }); $('brightness').addEventListener('change', () => { config.brightness = Number($('brightness').value); void commit().catch(report); });
 $('refreshDevices').addEventListener('click', refreshDevices); $('connect').addEventListener('click', async () => { try { if (!$('deviceSelect').value) throw Error('Selecione a porta do Arduino Nano.'); updateStatus(await api.connect($('deviceSelect').value)); } catch (e) { $('deviceError').textContent = errorMessage(e); } }); $('disconnect').addEventListener('click', () => api.disconnect().catch(report));
 $('deviceSelect').addEventListener('change', async () => { try { updateStatus((await api.state()).status); } catch(e) { report(e); } });
 init().catch(report);
